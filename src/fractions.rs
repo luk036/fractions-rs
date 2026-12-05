@@ -5,10 +5,13 @@
 use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
 use core::ops::{AddAssign, DivAssign, MulAssign, RemAssign, SubAssign};
 
-// use core::str::FromStr;
-use num_integer::gcd;
+use core::str::FromStr;
+
+// Re-export `num_integer::gcd` so the C++ `gcd` free function is available as
+// `fractions::gcd` (mirroring `fractions::gcd` in `fractions.hpp`).
+pub use num_integer::gcd;
 use num_integer::Integer;
-use num_traits::{Inv, Num, NumAssign, One, Signed, Zero};
+use num_traits::{Inv, Num, NumAssign, One, Signed, ToPrimitive, Zero};
 // #[cfg(feature = "std")]
 // use std::error::Error;
 use core::cmp::Ordering;
@@ -47,9 +50,9 @@ use core::hash::{Hash, Hasher};
 /// assert_eq!(const_abs(10), 10);
 /// ```
 #[inline]
-pub fn const_abs<T: Integer + Neg<Output = T>>(val: T) -> T {
+pub fn const_abs<T: Integer>(val: T) -> T {
     if val < Zero::zero() {
-        -val
+        T::zero() - val
     } else {
         val
     }
@@ -59,8 +62,8 @@ pub fn const_abs<T: Integer + Neg<Output = T>>(val: T) -> T {
 ///
 /// $$ \gcd(a, b) = \begin{cases} |a| & \text{if } b = 0 \\ \gcd(b, a \bmod b) & \text{otherwise} \end{cases} $$
 ///
-/// This is an internal helper function used by `const_gcd`. It implements
-/// the Euclidean algorithm recursively.
+/// This is the recursive Euclid algorithm and is the counterpart of the C++
+/// `gcd_recur` free function. It is also used internally by [`const_gcd`].
 ///
 /// Arguments:
 ///
@@ -73,8 +76,18 @@ pub fn const_abs<T: Integer + Neg<Output = T>>(val: T) -> T {
 ///
 /// The function `gcd_recur` returns the greatest common divisor (GCD) of the two input integers `val_a` and
 /// `val_b`.
+///
+/// # Examples
+///
+/// ```
+/// use fractions::gcd_recur;
+///
+/// assert_eq!(gcd_recur(12, 8), 4);
+/// assert_eq!(gcd_recur(0, 8), 8);
+/// assert_eq!(gcd_recur(-12, 8), 4);
+/// ```
 #[inline]
-fn gcd_recur<T: Integer + Neg<Output = T> + Copy>(val_a: T, val_b: T) -> T {
+pub fn gcd_recur<T: Integer + Copy>(val_a: T, val_b: T) -> T {
     if val_b == Zero::zero() {
         const_abs(val_a)
     } else {
@@ -108,12 +121,54 @@ fn gcd_recur<T: Integer + Neg<Output = T> + Copy>(val_a: T, val_b: T) -> T {
 /// assert_eq!(const_gcd(30, 40), 10);
 /// ```
 #[inline]
-pub fn const_gcd<T: Integer + Neg<Output = T> + Copy>(val_a: T, val_b: T) -> T {
+pub fn const_gcd<T: Integer + Copy>(val_a: T, val_b: T) -> T {
     if val_a == Zero::zero() {
         const_abs(val_b)
     } else {
         gcd_recur(val_a, val_b)
     }
+}
+
+/// Returns the absolute value of an integer.
+///
+/// This is the Rust counterpart of the C++ `fractions::abs` free function.
+///
+/// # Examples
+///
+/// ```
+/// use fractions::abs;
+///
+/// assert_eq!(abs(-10), 10);
+/// assert_eq!(abs(10), 10);
+/// assert_eq!(abs(0), 0);
+/// ```
+#[inline]
+pub fn abs<T: Integer>(val: T) -> T {
+    const_abs(val)
+}
+
+/// Computes the least common multiple of two integers.
+///
+/// Uses the formula `lcm(a, b) = (|a| / gcd(a, b)) * |b|`.
+/// `lcm` returns zero when either argument is zero.
+///
+/// # Examples
+///
+/// ```
+/// use fractions::lcm;
+///
+/// assert_eq!(lcm(12, 8), 24);
+/// assert_eq!(lcm(0, 8), 0);
+/// assert_eq!(lcm(-12, 8), 24);
+/// ```
+#[inline]
+pub fn lcm<T: Integer + Copy>(val_a: T, val_b: T) -> T {
+    if val_a.is_zero() || val_b.is_zero() {
+        return T::zero();
+    }
+    let a = const_abs(val_a);
+    let b = const_abs(val_b);
+    (a / const_gcd(a, b)) * b
 }
 
 /// A generic fraction struct that represents a rational number as a numerator and denominator.
@@ -129,7 +184,7 @@ pub fn const_gcd<T: Integer + Neg<Output = T> + Copy>(val_a: T, val_b: T) -> T {
 /// ```
 #[derive(PartialEq, Eq, Copy, Clone, Hash, Debug)]
 #[allow(missing_docs)]
-pub struct Fraction<T> {
+pub struct Fraction<T = i64> {
     /// numerator portion of the Fraction object
     pub numer: T,
     /// denominator portion of the Fraction object
@@ -160,6 +215,25 @@ impl<T> Fraction<T> {
         }
     }
 
+    /// Creates a `Fraction` from a numerator and denominator without normalizing.
+    ///
+    /// This is an alias for [`Fraction::new_raw`] matching the C++ API
+    /// (`Fraction::from_raw`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// let f = Fraction::from_raw(10, 2);
+    /// assert_eq!(f.numer(), &10);
+    /// assert_eq!(f.denom(), &2);
+    /// ```
+    #[inline]
+    pub const fn from_raw(num: T, den: T) -> Fraction<T> {
+        Fraction::new_raw(num, den)
+    }
+
     /// Gets an immutable reference to the numerator.
     #[inline]
     pub const fn numer(&self) -> &T {
@@ -170,6 +244,40 @@ impl<T> Fraction<T> {
     #[inline]
     pub const fn denom(&self) -> &T {
         &self.denom
+    }
+
+    /// Gets an immutable reference to the numerator.
+    ///
+    /// Alias for [`Fraction::numer`] matching Python's `Fraction.numerator`.
+    #[inline]
+    pub const fn numerator(&self) -> &T {
+        &self.numer
+    }
+
+    /// Gets an immutable reference to the denominator.
+    ///
+    /// Alias for [`Fraction::denom`] matching Python's `Fraction.denominator`.
+    #[inline]
+    pub const fn denominator(&self) -> &T {
+        &self.denom
+    }
+}
+
+impl<T: Copy> Fraction<T> {
+    /// Returns the numerator and denominator as a tuple.
+    ///
+    /// Mirrors Python's `Fraction.as_integer_ratio()`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(6, 8).as_integer_ratio(), (3, 4));
+    /// ```
+    #[inline]
+    pub fn as_integer_ratio(&self) -> (T, T) {
+        (self.numer, self.denom)
     }
 }
 
@@ -214,6 +322,41 @@ impl<T: Clone + Integer> Fraction<T> {
     #[inline]
     pub fn is_zero(&self) -> bool {
         self.numer.is_zero() && !self.denom.is_zero()
+    }
+
+    /// Checks whether this fraction is finite (its denominator is non-zero).
+    ///
+    /// Infinity (`n/0`, `n != 0`) and NaN (`0/0`) are not finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert!(Fraction::new(1, 2).is_finite());
+    /// assert!(!Fraction::new(1, 0).is_finite());
+    /// ```
+    #[inline]
+    pub fn is_finite(&self) -> bool {
+        !self.denom.is_zero()
+    }
+
+    /// Checks whether this fraction is an integer (its denominator is one).
+    ///
+    /// Mirrors Python's `Fraction.is_integer()`. Note that `0/0` (NaN) and
+    /// `n/0` (infinity) are not integers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert!(Fraction::new(4, 2).is_integer());
+    /// assert!(!Fraction::new(3, 4).is_integer());
+    /// ```
+    #[inline]
+    pub fn is_integer(&self) -> bool {
+        self.denom.is_one()
     }
 
     /// Sets the fraction to zero by setting the numerator to zero and
@@ -353,7 +496,7 @@ impl<T: Clone + Integer> Fraction<T> {
     /// ```
     #[inline]
     pub fn is_one(&self) -> bool {
-        self.numer == self.denom
+        self.numer == self.denom && !self.numer.is_zero()
     }
 
     /// Sets the fraction to one by setting both the numerator and denominator to one.
@@ -475,8 +618,18 @@ where
     /// Returns the sign of the fraction as a new Fraction.
     ///
     /// Returns `1/1` if positive, `0/1` if zero, and `-1/1` if negative.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(3, 4).signum(), Fraction::new(1, 1));
+    /// assert_eq!(Fraction::new(-3, 4).signum(), Fraction::new(-1, 1));
+    /// assert_eq!(Fraction::new(0, 1).signum(), Fraction::new(0, 1));
+    /// ```
     #[inline]
-    fn signum(&self) -> Fraction<T> {
+    pub fn signum(&self) -> Fraction<T> {
         if self.is_positive() {
             Self::one()
         } else if self.is_zero() {
@@ -486,16 +639,35 @@ where
         }
     }
 
-    /// Checks if the fraction is positive (numerator > 0).
+    /// Checks if the fraction is strictly positive (numerator > 0).
     #[inline]
-    fn is_positive(&self) -> bool {
+    pub fn is_positive(&self) -> bool {
         self.numer.is_positive()
     }
 
-    /// Checks if the fraction is negative (numerator < 0).
+    /// Checks if the fraction is strictly negative (numerator < 0).
     #[inline]
-    fn is_negative(&self) -> bool {
+    pub fn is_negative(&self) -> bool {
         self.numer.is_negative()
+    }
+
+    /// Returns the multiplicative inverse of this fraction.
+    ///
+    /// This is the inherent counterpart of the C++ `Fraction::inv()` method and
+    /// of the [`Inv`] trait implementation.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(3, 4).inv(), Fraction::new(4, 3));
+    /// ```
+    #[inline]
+    pub fn inv(&self) -> Fraction<T> {
+        let mut res = *self;
+        res.reciprocal();
+        res
     }
 }
 
@@ -749,6 +921,126 @@ impl TryFrom<Fraction<i128>> for Fraction<i64> {
     }
 }
 
+impl<T: Integer + Display> Display for Fraction<T> {
+    /// Formats the fraction.
+    ///
+    /// The default `{}` form mirrors Python's `Fraction` string form: an
+    /// integer when the denominator is one, otherwise `numerator/denominator`.
+    /// Special values are rendered as `inf`, `-inf` and `nan`.
+    ///
+    /// The alternate `{:#}` form mirrors the C++ stream operators and always
+    /// renders `(numerator/denominator)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(format!("{}", Fraction::new(3, 4)), "3/4");
+    /// assert_eq!(format!("{}", Fraction::new(4, 2)), "2");
+    /// assert_eq!(format!("{:#}", Fraction::new(3, 4)), "(3/4)");
+    /// assert_eq!(format!("{}", Fraction::new(1, 0)), "inf");
+    /// assert_eq!(format!("{}", Fraction::new(0, 0)), "nan");
+    /// ```
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if f.alternate() {
+            return write!(f, "({}/{})", self.numer, self.denom);
+        }
+        if self.denom.is_zero() {
+            if self.numer.is_zero() {
+                return f.write_str("nan");
+            }
+            return if self.numer < T::zero() {
+                f.write_str("-inf")
+            } else {
+                f.write_str("inf")
+            };
+        }
+        if self.denom.is_one() {
+            write!(f, "{}", self.numer)
+        } else {
+            write!(f, "{}/{}", self.numer, self.denom)
+        }
+    }
+}
+
+/// Error returned when parsing a [`Fraction`] from a string fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseFractionError {
+    /// A short description of the failure.
+    pub message: &'static str,
+}
+
+impl ParseFractionError {
+    const fn new(message: &'static str) -> Self {
+        Self { message }
+    }
+}
+
+impl Display for ParseFractionError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for ParseFractionError {}
+
+impl<T> FromStr for Fraction<T>
+where
+    T: Integer + Zero + One + Neg<Output = T> + DivAssign + Copy + FromStr,
+{
+    type Err = ParseFractionError;
+
+    /// Parses a fraction from a string.
+    ///
+    /// Accepted forms are `"n/d"`, an integer such as `"5"`, and the special
+    /// values `"inf"`, `"-inf"` and `"nan"` (case-insensitive). Decimal input
+    /// is not supported.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    /// use core::str::FromStr;
+    ///
+    /// assert_eq!(Fraction::<i32>::from_str("3/4").unwrap(), Fraction::new(3, 4));
+    /// assert_eq!(Fraction::<i32>::from_str("5").unwrap(), Fraction::new(5, 1));
+    /// assert!(Fraction::<i32>::from_str("inf").unwrap().is_infinite());
+    /// ```
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("inf")
+            || s.eq_ignore_ascii_case("+inf")
+            || s.eq_ignore_ascii_case("infinity")
+            || s.eq_ignore_ascii_case("+infinity")
+        {
+            return Ok(Fraction::new_raw(T::one(), T::zero()));
+        }
+        if s.eq_ignore_ascii_case("-inf") || s.eq_ignore_ascii_case("-infinity") {
+            return Ok(Fraction::new_raw(-T::one(), T::zero()));
+        }
+        if s.eq_ignore_ascii_case("nan") {
+            return Ok(Fraction::new_raw(T::zero(), T::zero()));
+        }
+        if let Some((num_str, den_str)) = s.split_once('/') {
+            let num = num_str
+                .trim()
+                .parse::<T>()
+                .map_err(|_| ParseFractionError::new("invalid numerator"))?;
+            let den = den_str
+                .trim()
+                .parse::<T>()
+                .map_err(|_| ParseFractionError::new("invalid denominator"))?;
+            return Ok(Fraction::new(num, den));
+        }
+        let num = s
+            .parse::<T>()
+            .map_err(|_| ParseFractionError::new("invalid integer"))?;
+        Ok(Fraction::from_raw(num, T::one()))
+    }
+}
+
 impl<T: Integer + One + Zero> Default for Fraction<T> {
     /// The `default` function returns a default `Fraction` object with numerator 0 and denominator 1.
     ///
@@ -810,6 +1102,289 @@ impl<T: Integer + Copy> Fraction<T> {
     #[inline]
     pub fn cross(&self, rhs: &Self) -> T {
         self.numer * rhs.denom - self.denom * rhs.numer
+    }
+}
+
+impl<T> Fraction<T>
+where
+    T: Integer + Zero + One + Neg<Output = T> + DivAssign + Copy,
+{
+    /// Increments the fraction by one in place.
+    ///
+    /// Rust has no overloadable `++` operator, so this method provides the
+    /// functionality of the C++ `operator++`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// let mut f = Fraction::new(1, 2);
+    /// f.increment();
+    /// assert_eq!(f, Fraction::new(3, 2));
+    /// ```
+    #[inline]
+    pub fn increment(&mut self) {
+        self.numer = self.numer + self.denom;
+    }
+
+    /// Decrements the fraction by one in place.
+    ///
+    /// Rust has no overloadable `--` operator, so this method provides the
+    /// functionality of the C++ `operator--`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// let mut f = Fraction::new(3, 2);
+    /// f.decrement();
+    /// assert_eq!(f, Fraction::new(1, 2));
+    /// ```
+    #[inline]
+    pub fn decrement(&mut self) {
+        self.numer = self.numer - self.denom;
+    }
+
+    /// Converts the fraction to an integer, truncating toward zero.
+    ///
+    /// Mirrors Python's `Fraction.__int__` / C++ `to_int()`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(7, 3).to_int(), 2);
+    /// assert_eq!(Fraction::new(-7, 3).to_int(), -2);
+    /// ```
+    #[inline]
+    pub fn to_int(&self) -> T {
+        self.numer / self.denom
+    }
+
+    /// Returns the integer part, truncating toward zero.
+    ///
+    /// This mirrors the C++ `floor()` implementation, which performs integer
+    /// division (truncation toward zero), not mathematical flooring.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(7, 3).floor(), 2);
+    /// assert_eq!(Fraction::new(-7, 3).floor(), -2);
+    /// ```
+    #[inline]
+    pub fn floor(&self) -> T {
+        self.numer / self.denom
+    }
+
+    /// Returns the ceiling of the fraction.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(7, 3).ceil(), 3);
+    /// assert_eq!(Fraction::new(-7, 3).ceil(), -2);
+    /// ```
+    #[inline]
+    pub fn ceil(&self) -> T {
+        if self.numer >= T::zero() {
+            (self.numer + self.denom - T::one()) / self.denom
+        } else {
+            self.numer / self.denom
+        }
+    }
+
+    /// Rounds to the nearest integer (ties to even).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(5, 2).round(), 2);
+    /// assert_eq!(Fraction::new(7, 2).round(), 4);
+    /// ```
+    #[inline]
+    pub fn round(&self) -> T {
+        let floor_val = self.floor();
+        let remainder = self.numer % self.denom;
+        let two = T::one() + T::one();
+        if remainder * two < self.denom {
+            floor_val
+        } else if remainder * two > self.denom {
+            floor_val + T::one()
+        } else if floor_val % two == T::zero() {
+            floor_val
+        } else {
+            floor_val + T::one()
+        }
+    }
+
+    /// Rounds to `ndigits` decimal places.
+    ///
+    /// This mirrors the C++ `round(int ndigits)` implementation, which first
+    /// rounds to an integer and then rescales it by a power of ten (so the
+    /// result is always an integer-valued fraction).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(35, 10).round_to(1), Fraction::new(4, 1));
+    /// assert_eq!(Fraction::new(3567, 1000).round_to(2), Fraction::new(4, 1));
+    /// ```
+    #[inline]
+    pub fn round_to(&self, ndigits: i32) -> Fraction<T> {
+        let ten = T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one()
+            + T::one();
+        let mut shift = T::one();
+        let mut remaining = ndigits.unsigned_abs();
+        while remaining > 0 {
+            shift = shift * ten;
+            remaining -= 1;
+        }
+        Fraction::new(self.round() * shift, shift)
+    }
+
+    /// Truncates toward zero, returning an integer-valued fraction.
+    #[inline]
+    pub fn trunc(&self) -> Fraction<T> {
+        Fraction::from_raw(self.to_int(), T::one())
+    }
+
+    /// Returns the fractional part, with division rounded toward zero.
+    ///
+    /// Satisfies `self == self.trunc() + self.fract()`.
+    #[inline]
+    pub fn fract(&self) -> Fraction<T> {
+        Fraction::from_raw(self.numer % self.denom, self.denom)
+    }
+
+    /// Raises the fraction to an integer power.
+    ///
+    /// Handles negative exponents by inverting the fraction first. Special
+    /// values follow the crate's convention: `nan` propagates, `inf^0 = 1`,
+    /// `inf^positive = inf`, `inf^negative = 0`, and `0^negative = inf`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(Fraction::new(2, 3).pow(2), Fraction::new(4, 9));
+    /// assert_eq!(Fraction::new(2, 3).pow(-2), Fraction::new(9, 4));
+    /// assert_eq!(Fraction::new(2, 3).pow(0), Fraction::new(1, 1));
+    /// ```
+    pub fn pow(&self, exponent: i32) -> Fraction<T> {
+        if self.is_nan() {
+            return Fraction::new_raw(T::zero(), T::zero());
+        }
+        if exponent == 0 {
+            return Fraction::one();
+        }
+        if self.is_infinite() {
+            return if exponent > 0 {
+                *self
+            } else {
+                Fraction::zero()
+            };
+        }
+
+        let (numer, denom) = if exponent < 0 {
+            if self.is_zero() {
+                return Fraction::new_raw(T::one(), T::zero());
+            }
+            (self.denom, self.numer)
+        } else {
+            (self.numer, self.denom)
+        };
+
+        let mut exp = exponent.unsigned_abs();
+        let mut base_numer = numer;
+        let mut base_denom = denom;
+        let mut result_numer = T::one();
+        let mut result_denom = T::one();
+        while exp > 0 {
+            if exp & 1 == 1 {
+                result_numer = result_numer * base_numer;
+                result_denom = result_denom * base_denom;
+            }
+            exp >>= 1;
+            if exp > 0 {
+                base_numer = base_numer * base_numer;
+                base_denom = base_denom * base_denom;
+            }
+        }
+        Fraction::new(result_numer, result_denom)
+    }
+
+    /// Returns `floor(self / other)` as an integer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `other` is zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// let a = Fraction::new(7, 3);
+    /// let b = Fraction::new(2, 3);
+    /// assert_eq!(a.floor_div(&b), 3);
+    ///
+    /// let c = Fraction::new(-7, 3);
+    /// assert_eq!(c.floor_div(&b), -4);
+    /// ```
+    #[inline]
+    pub fn floor_div(&self, other: &Self) -> T {
+        assert!(!other.numer.is_zero(), "Division by zero in floor_div");
+        let numerator_product = self.numer * other.denom;
+        let denominator_product = self.denom * other.numer;
+        if (numerator_product >= T::zero()) == (denominator_product > T::zero()) {
+            return numerator_product / denominator_product;
+        }
+        let quotient = numerator_product / denominator_product;
+        if numerator_product % denominator_product != T::zero() {
+            quotient - T::one()
+        } else {
+            quotient
+        }
+    }
+}
+
+impl<T: Integer + ToPrimitive> Fraction<T> {
+    /// Converts the fraction to an `f64`.
+    ///
+    /// Mirrors C++ `to_double()`. Infinity and NaN are produced naturally when
+    /// the denominator is zero.
+    #[inline]
+    pub fn to_double(&self) -> f64 {
+        self.numer.to_f64().unwrap_or(f64::NAN) / self.denom.to_f64().unwrap_or(f64::NAN)
+    }
+
+    /// Converts the fraction to an `f32`.
+    ///
+    /// Mirrors C++ `to_float()`.
+    #[inline]
+    pub fn to_float(&self) -> f32 {
+        self.numer.to_f32().unwrap_or(f32::NAN) / self.denom.to_f32().unwrap_or(f32::NAN)
     }
 }
 
@@ -1047,7 +1622,91 @@ macro_rules! scalar_ord_eq {
     );
 }
 
-scalar_ord_eq!(i8, i16, i32, i64);
+scalar_ord_eq!(i8, i16, i32, i64, i128, isize);
+
+macro_rules! scalar_arithmetic {
+    ($($scalar:ident),*) => (
+        $(
+            impl Add<Fraction<$scalar>> for $scalar {
+                type Output = Fraction<$scalar>;
+
+                /// Adds a fraction to an integer (integer on the left).
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// use fractions::Fraction;
+                ///
+                /// let f = Fraction::new(1, 2);
+                /// assert_eq!(1 + f, Fraction::new(3, 2));
+                /// ```
+                #[inline]
+                fn add(self, rhs: Fraction<$scalar>) -> Self::Output {
+                    Fraction::from(self) + rhs
+                }
+            }
+
+            impl Sub<Fraction<$scalar>> for $scalar {
+                type Output = Fraction<$scalar>;
+
+                /// Subtracts a fraction from an integer (integer on the left).
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// use fractions::Fraction;
+                ///
+                /// let f = Fraction::new(1, 2);
+                /// assert_eq!(1 - f, Fraction::new(1, 2));
+                /// ```
+                #[inline]
+                fn sub(self, rhs: Fraction<$scalar>) -> Self::Output {
+                    Fraction::from(self) - rhs
+                }
+            }
+
+            impl Mul<Fraction<$scalar>> for $scalar {
+                type Output = Fraction<$scalar>;
+
+                /// Multiplies an integer by a fraction (integer on the left).
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// use fractions::Fraction;
+                ///
+                /// let f = Fraction::new(1, 2);
+                /// assert_eq!(2 * f, Fraction::new(1, 1));
+                /// ```
+                #[inline]
+                fn mul(self, rhs: Fraction<$scalar>) -> Self::Output {
+                    Fraction::from(self) * rhs
+                }
+            }
+
+            impl Div<Fraction<$scalar>> for $scalar {
+                type Output = Fraction<$scalar>;
+
+                /// Divides an integer by a fraction (integer on the left).
+                ///
+                /// # Examples
+                ///
+                /// ```
+                /// use fractions::Fraction;
+                ///
+                /// let f = Fraction::new(1, 2);
+                /// assert_eq!(1 / f, Fraction::new(2, 1));
+                /// ```
+                #[inline]
+                fn div(self, rhs: Fraction<$scalar>) -> Self::Output {
+                    Fraction::from(self) / rhs
+                }
+            }
+        )*
+    );
+}
+
+scalar_arithmetic!(i8, i16, i32, i64, i128, isize);
 
 impl<T: Integer + PartialOrd + Copy + DivAssign> PartialOrd for Fraction<T> {
     /// Compares two fractions for ordering.
@@ -1224,6 +1883,63 @@ where
         rhs.reduce();
         self.numer *= rhs.denom;
         self.denom *= rhs.numer;
+    }
+}
+
+impl<T> RemAssign for Fraction<T>
+where
+    T: Integer + Copy + NumAssign + Neg<Output = T> + Zero + One,
+{
+    /// Computes the remainder in place, following the C++ `operator%=`
+    /// convention `(a/b) % (c/d) = ((a*d) % (c*b)) / (b*d)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// let mut f = Fraction::new(7, 3);
+    /// f %= Fraction::new(2, 3);
+    /// assert_eq!(f, Fraction::new(1, 3));
+    /// ```
+    fn rem_assign(&mut self, other: Self) {
+        *self = *self % other;
+    }
+}
+
+impl<T> Rem for Fraction<T>
+where
+    T: Integer + Copy + NumAssign + Neg<Output = T> + Zero + One,
+{
+    type Output = Self;
+
+    /// Computes the remainder of dividing two fractions.
+    ///
+    /// `(a/b) % (c/d) = ((a*d) % (c*b)) / (b*d)`.
+    ///
+    /// As in the rest of the crate, a zero divisor or a NaN operand yields NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use fractions::Fraction;
+    ///
+    /// assert_eq!(
+    ///     Fraction::new(7, 3) % Fraction::new(2, 3),
+    ///     Fraction::new(1, 3)
+    /// );
+    /// ```
+    fn rem(self, other: Self) -> Self::Output {
+        if self.is_nan() || other.is_nan() || other.is_zero() {
+            return Fraction::new_raw(T::zero(), T::zero());
+        }
+        if self.is_infinite() || other.is_infinite() {
+            return Fraction::new_raw(T::zero(), T::zero());
+        }
+        let numerator = self.numer * other.denom;
+        let denominator = other.numer * self.denom;
+        let remainder = numerator % denominator;
+        Fraction::new(remainder, self.denom * other.denom)
     }
 }
 

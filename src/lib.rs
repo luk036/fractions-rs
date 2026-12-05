@@ -29,8 +29,12 @@
 #![allow(clippy::suspicious_arithmetic_impl)]
 #![allow(clippy::suspicious_op_assign_impl)]
 
+pub mod extfractions;
 pub mod fractions;
-pub use fractions::{const_abs, const_gcd, Fraction};
+pub mod pyfractions;
+pub use extfractions::ExtFraction;
+pub use fractions::{abs, const_abs, const_gcd, gcd, gcd_recur, lcm, Fraction, ParseFractionError};
+pub use pyfractions::PyFraction;
 
 #[cfg(feature = "std")]
 pub mod logging;

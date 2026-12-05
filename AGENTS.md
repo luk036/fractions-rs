@@ -155,10 +155,16 @@ benches/
 
 ## Recent Enhancements
 
-### Added Features (2026-01-23)
+### Ported from the sibling `fractions-cpp` project
 - **FromStr implementation**: Parse fraction strings like `"1/2"`, `"-3/4"`, `"inf"`, `"nan"`
-- **Display formatting**: Added `to_decimal()` and `to_mixed_fraction()` methods
-- **Math operations**: Added `pow()`, `approx_eq()`, `floor()`, `ceil()` methods
+- **Display formatting**: `"3/4"`, `"5"`, `"inf"`, `"nan"`; `"{:#}"` gives the C++ `"(3/4)"` form
+- **Python-compatible helpers**: `numerator()`, `denominator()`, `as_integer_ratio()`,
+  `is_integer()`, `to_int()`, `to_double()`, `to_float()`
+- **Math operations**: `pow()`, `floor()`, `ceil()`, `round()`, `round_to()`,
+  `trunc()`, `fract()`, `floor_div()`, and the `%` remainder operator
+- **Free functions**: `gcd_recur()`, `gcd()`, `lcm()`, `abs()`
+- **Module aliases**: `fractions::extfractions::ExtFraction` and
+  `fractions::pyfractions::PyFraction`
 
 ### Developer Tooling Added
 - **Pre-commit hooks**: `.pre-commit-config.yaml` with cargo fmt, clippy checks
